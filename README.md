@@ -1,3 +1,5 @@
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/NeckBeardPrince/nes-outage-status-checker)
+
 # NES Outage Status Checker
 
 A web app to track Nashville Electric Service (NES) power outage status. View all active outages across the service area, monitor your specific outage, and see historical trends.
