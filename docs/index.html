@@ -1498,7 +1498,7 @@
             const areaText = NesEvent.areaLabel(event);
 
             return `
-                <div class="event-card ${statusClass} ${compactView ? 'compact' : ''}" data-id="${event.id}" data-status="${esc(event.status)}" data-lat="${event.latitude || ''}" data-lng="${event.longitude || ''}" data-numpeople="${event.numPeople}" data-cause="${esc(event.cause || '')}" data-title="${esc(event.title || 'Outage')}" data-area="${esc(areaText)}" data-district="${esc(area.district)}" data-etr="${event.etrTime || ''}" data-start="${event.startTime || ''}">
+                <div class="event-card ${statusClass} ${compactView ? 'compact' : ''}" data-id="${esc(event.id)}" data-status="${esc(event.status)}" data-lat="${Number(event.latitude) || ''}" data-lng="${Number(event.longitude) || ''}" data-numpeople="${Number(event.numPeople) || 0}" data-cause="${esc(event.cause || '')}" data-title="${esc(event.title || 'Outage')}" data-area="${esc(areaText)}" data-district="${esc(area.district)}" data-etr="${Number(event.etrTime) || ''}" data-start="${Number(event.startTime) || ''}">
                     <div class="event-header">
                         <div>
                             <div class="event-title">${esc(event.title || 'Outage')}</div>
