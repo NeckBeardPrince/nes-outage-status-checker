@@ -11,6 +11,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script src="nes-event.js"></script>
     <style>
         body.colorblind-mode .status-unassigned {
             background: repeating-linear-gradient(45deg, var(--status-waiting-bg), var(--status-waiting-bg) 4px, transparent 4px, transparent 8px);
@@ -1282,6 +1283,12 @@
             color: var(--text-secondary);
         }
 
+        .crew-popup-area {
+            color: var(--text-muted);
+            font-size: 0.85rem;
+            margin-top: 2px;
+        }
+
         /* Help Modal Specific */
         .lookup-help-modal .modal-body ol,
         .lookup-help-modal .modal-body ul {
@@ -1899,6 +1906,8 @@
                 marker.bindPopup(`
                     <div class="crew-popup-title">Event ${event.id}</div>
                     <div class="crew-popup-customers">${event.numPeople.toLocaleString()} customers</div>
+                    ${NesEvent.areaLabel(event) ? `<div class="crew-popup-area">${esc(NesEvent.areaLabel(event))}</div>` : ''}
+                    ${NesEvent.etr(event) ? `<div class="crew-popup-area">Est. restore ${esc(NesEvent.etr(event).text)}</div>` : ''}
                 `);
 
                 crewsMapMarkers.push(marker);
@@ -2100,7 +2109,7 @@
                         <div class="nearby-crew-status"></div>
                         <div class="nearby-crew-details">
                             <div class="nearby-crew-event">Event ${c.event.id}</div>
-                            <div class="nearby-crew-meta">${c.event.numPeople} customers &bull; ${esc(c.event.status)}</div>
+                            <div class="nearby-crew-meta">${c.event.numPeople} customers &bull; ${esc(c.event.status)}${NesEvent.area(c.event).service ? ` &bull; ${esc(NesEvent.area(c.event).service)}` : ''}</div>
                         </div>
                         <div class="nearby-crew-distance">${distanceStr} mi</div>
                     </div>
@@ -2203,6 +2212,18 @@
                             <div class="field">
                                 <span class="label">Affected:</span>
                                 <span class="value" id="resAffected-${id}"></span>
+                            </div>
+                            <div class="field hidden" id="etrField-${id}">
+                                <span class="label">Est. Restore:</span>
+                                <span class="value" id="resEtr-${id}"></span>
+                            </div>
+                            <div class="field hidden" id="areaField-${id}">
+                                <span class="label">Area:</span>
+                                <span class="value" id="resArea-${id}"></span>
+                            </div>
+                            <div class="field hidden" id="districtField-${id}">
+                                <span class="label">District:</span>
+                                <span class="value" id="resDistrict-${id}"></span>
                             </div>
                             <div class="field hidden" id="causeField-${id}">
                                 <span class="label">Cause:</span>
@@ -2437,7 +2458,8 @@
                         <div class="result-rank">#${index + 1}</div>
                         <div class="result-details">
                             <div class="result-event">Event ${r.event.id}</div>
-                            <div class="result-meta">${r.event.numPeople} customers · ${distanceStr} mi away</div>
+                            <div class="result-meta">${r.event.numPeople} customers · ${distanceStr} mi away${NesEvent.area(r.event).service ? ` · ${esc(NesEvent.area(r.event).service)}` : ''}</div>
+                            ${NesEvent.etr(r.event) ? `<div class="result-meta">Est. restore ${esc(NesEvent.etr(r.event).text)}</div>` : ''}
                             <div class="result-status ${statusClass}">${esc(statusText)}</div>
                         </div>
                         <div class="result-confidence ${confidenceClasses[index]}">${confidenceLabels[index]}</div>
@@ -2774,6 +2796,7 @@
                 return;
             }
 
+            if (monitors[id].eventId !== eventId) monitors[id].previousEtr = null;
             monitors[id].eventId = eventId;
             showLoading(id);
             updateURL();
@@ -2884,6 +2907,13 @@
             updateSummary();
             updateTotalDuration();
 
+            // Estimated restoration and area tags
+            monitors[id].etrTime = event.etrTime || null;
+            monitors[id].etrStart = event.startTime;
+            renderMonitorEtr(id);
+            setOptionalField(`areaField-${id}`, `resArea-${id}`, NesEvent.areaLabel(event));
+            setOptionalField(`districtField-${id}`, `resDistrict-${id}`, NesEvent.area(event).district);
+
             const causeField = document.getElementById(`causeField-${id}`);
             if (event.cause) {
                 causeField.classList.remove('hidden');
@@ -2933,10 +2963,46 @@
             }
             monitor.previousStatus = event.status;
 
+            // Tell the user when NES moves the estimate by 15 minutes or more
+            const newEtr = NesEvent.etr(event);
+            if (monitor.previousEtr && newEtr && Math.abs(newEtr.time - monitor.previousEtr) >= 15 * 60 * 1000) {
+                const diff = NesEvent.formatSpan(Math.abs(newEtr.time - monitor.previousEtr));
+                const direction = newEtr.time > monitor.previousEtr ? `pushed back ${diff}` : `moved up ${diff}`;
+                sendNotification('NES Outage Update', `${displayName}: Estimated restoration ${direction}, now ${newEtr.clock}`);
+            }
+            monitor.previousEtr = newEtr ? newEtr.time : null;
+
             document.getElementById('lastChecked').textContent = new Date().toLocaleTimeString();
 
             if (sortByStatus) sortMonitors();
         }
+
+        function setOptionalField(fieldId, valueId, text) {
+            const field = document.getElementById(fieldId);
+            if (!field) return;
+            field.classList.toggle('hidden', !text);
+            document.getElementById(valueId).textContent = text || '';
+        }
+
+        // Re-rendered every minute so the countdown stays current between refreshes.
+        function renderMonitorEtr(id) {
+            const m = monitors[id];
+            const field = document.getElementById(`etrField-${id}`);
+            if (!m || !field) return;
+            const etr = NesEvent.etr({ etrTime: m.etrTime, startTime: m.etrStart });
+            field.classList.toggle('hidden', !etr);
+            if (!etr) return;
+            const value = document.getElementById(`resEtr-${id}`);
+            value.textContent = etr.text;
+            value.className = `value ${etr.overdue ? 'etr-overdue' : 'etr-upcoming'}`;
+            value.title = etr.overdue ? 'NES estimate has passed; it may be updated soon' : 'NES estimated restoration time';
+        }
+
+        setInterval(() => {
+            Object.keys(monitors).forEach(id => {
+                if (monitors[id].eventId !== null) renderMonitorEtr(id);
+            });
+        }, 60 * 1000);
 
         function formatDate(timestamp) {
             return new Date(timestamp).toLocaleString('en-US', {
@@ -2950,7 +3016,7 @@
         }
 
         // Version check
-        const APP_VERSION = '1.14.0';
+        const APP_VERSION = '1.15.0';
         const SEEN_VERSION_KEY = 'nes-outage-seen-version';
 
         function parseChangelog(markdown, version) {
@@ -2975,7 +3041,7 @@
             }
 
             if (captured.length === 0) {
-                return '<p>Check the changelog for details on what\'s new!</p>';
+                return '<p>Check the <a href="https://github.com/NeckBeardPrince/nes-outage-status-checker/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> for details on what\'s new!</p>';
             }
 
             return convertMarkdownToHtml(captured.join('\n'));

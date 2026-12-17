@@ -224,10 +224,22 @@
   <span class="json-key">"cause"</span>: <span class="json-string">"Under Investigation"</span>,
   <span class="json-key">"startTime"</span>: <span class="json-number">1706540400000</span>,
   <span class="json-key">"lastUpdatedTime"</span>: <span class="json-number">1706541300000</span>,
+  <span class="json-key">"etrTime"</span>: <span class="json-number">1706554800000</span>,
   <span class="json-key">"latitude"</span>: <span class="json-number">36.1627</span>,
-  <span class="json-key">"longitude"</span>: <span class="json-number">-86.7816</span>
+  <span class="json-key">"longitude"</span>: <span class="json-number">-86.7816</span>,
+  <span class="json-key">"additionalProperties"</span>: [
+    { <span class="json-key">"property"</span>: <span class="json-string">"AREA_COUNTY"</span>, <span class="json-key">"value"</span>: [<span class="json-string">"Davidson"</span>] },
+    { <span class="json-key">"property"</span>: <span class="json-string">"AREA_MUNICIPALITY"</span>, <span class="json-key">"value"</span>: [<span class="json-string">"Council District 19"</span>] },
+    { <span class="json-key">"property"</span>: <span class="json-string">"AREA_SERVICE"</span>, <span class="json-key">"value"</span>: [<span class="json-string">"Downtown"</span>] }
+  ]
 <span class="json-key">}</span>
             </div>
+
+            <h3>Estimated Restoration and Areas</h3>
+
+            <p><code>etrTime</code> is NES's estimated restoration time. We show it as "Est. restore" with a countdown, and flag it when the estimate has passed. NES sets and updates these estimates, so treat them as a best guess, not a promise.</p>
+
+            <p>The <code>additionalProperties</code> list tags each outage with its county, Metro council district (Davidson County only), and NES service area. Those tags power the county and area filters and the "Hardest-Hit Areas" chart on the dashboard.</p>
 
             <h3>The Status Field</h3>
 

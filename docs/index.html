@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha384-e6nUZLBkQ86NJ6TVVKAeSaK8jWa3NhkYWZFomE39AvDbQWeie9PlQqM3pmYW5d1g" crossorigin="anonymous"></script>
+    <script src="nes-event.js"></script>
     <style>
         body.colorblind-mode .status-unassigned {
             background: repeating-linear-gradient(45deg, var(--status-waiting-bg), var(--status-waiting-bg) 4px, transparent 4px, transparent 8px);
@@ -1057,12 +1058,23 @@
                                 <option value="1000">1000+ affected</option>
                             </select>
                         </label>
+                        <label>County
+                            <select id="filterCounty" onchange="onCountyChange()" title="Filter by county">
+                                <option value="all" selected>All counties</option>
+                            </select>
+                        </label>
+                        <label>Area
+                            <select id="filterArea" onchange="sortAndFilter()" title="Filter by NES service area">
+                                <option value="all" selected>All areas</option>
+                            </select>
+                        </label>
                         <label>Sort by
                             <select id="sortBy" onchange="applySort()" title="Sort by">
                                 <option value="status">Sort: Status</option>
                                 <option value="duration">Sort: Oldest</option>
                                 <option value="affected">Sort: Most Affected</option>
                                 <option value="updated">Sort: Recently Updated</option>
+                                <option value="etr">Sort: Soonest Restoration</option>
                             </select>
                         </label>
                         <label>Auto-refresh
@@ -1134,6 +1146,8 @@
                             <option value="activeCrews">Active Crews</option>
                             <option value="customersBeingRestored">Customers Being Restored</option>
                             <option value="waitingForCrew">Waiting for Crew</option>
+                            <option value="byArea">Hardest-Hit Areas (now)</option>
+                            <option value="byCounty">Hardest-Hit Counties (now)</option>
                         </select>
                         <button class="chart-close" onclick="setView('grid')" title="Close chart">&times;</button>
                     </div>
@@ -1466,17 +1480,29 @@
             return `Ongoing for ${minutes}m`;
         }
 
+        // "Est. restore" line, flagged when NES's estimate has already passed.
+        function etrFieldHtml(event, wrap) {
+            const etr = NesEvent.etr(event);
+            if (!etr) return '';
+            const cls = etr.overdue ? 'etr-overdue' : 'etr-upcoming';
+            const title = etr.overdue ? 'NES estimate has passed; it may be updated soon' : 'NES estimated restoration time';
+            return wrap(`<span class="${cls}" title="${title}">${esc(etr.text)}</span>`);
+        }
+
         function createEventCard(event) {
             const isUnassigned = event.status === 'Unassigned';
             const statusClass = isUnassigned ? 'unassigned' : 'assigned';
             const badgeClass = isUnassigned ? 'status-unassigned' : 'status-assigned';
             const hasCoords = event.latitude && event.longitude;
+            const area = NesEvent.area(event);
+            const areaText = NesEvent.areaLabel(event);
 
             return `
-                <div class="event-card ${statusClass} ${compactView ? 'compact' : ''}" data-id="${event.id}" data-status="${esc(event.status)}" data-lat="${event.latitude || ''}" data-lng="${event.longitude || ''}" data-numpeople="${event.numPeople}" data-cause="${esc(event.cause || '')}" data-title="${esc(event.title || 'Outage')}">
+                <div class="event-card ${statusClass} ${compactView ? 'compact' : ''}" data-id="${event.id}" data-status="${esc(event.status)}" data-lat="${event.latitude || ''}" data-lng="${event.longitude || ''}" data-numpeople="${event.numPeople}" data-cause="${esc(event.cause || '')}" data-title="${esc(event.title || 'Outage')}" data-area="${esc(areaText)}" data-district="${esc(area.district)}" data-etr="${event.etrTime || ''}" data-start="${event.startTime || ''}">
                     <div class="event-header">
                         <div>
                             <div class="event-title">${esc(event.title || 'Outage')}</div>
+                            ${areaText ? `<div class="event-area">${esc(areaText)}</div>` : ''}
                             <div class="event-id">ID: ${event.id}</div>
                         </div>
                         <span class="status-badge ${badgeClass}">${esc(event.status.toUpperCase())}</span>
@@ -1486,6 +1512,8 @@
                             <span class="label">Affected:</span>
                             <span class="value">${event.numPeople} people</span>
                         </div>
+                        ${etrFieldHtml(event, v => `<div class="field"><span class="label">Est. restore:</span><span class="value">${v}</span></div>`)}
+                        ${area.district ? `<div class="field"><span class="label">District:</span><span class="value">${esc(area.district)}</span></div>` : ''}
                         ${event.cause ? `<div class="field"><span class="label">Cause:</span><span class="value">${esc(event.cause)}</span></div>` : ''}
                         <div class="field">
                             <span class="label">Started:</span>
@@ -1630,14 +1658,52 @@
             playNotificationSound();
         }
 
-        function sortAndFilter() {
-            let events = [...allEventsForMap];
-            const eventsEl = document.getElementById('events');
-            // Filter by minimum affected first (applies to all views)
+        // Rebuild a <select> from values, keeping the current choice if it still exists.
+        function fillSelect(select, allLabel, values) {
+            const current = select.value;
+            select.innerHTML = `<option value="all">${esc(allLabel)}</option>` +
+                values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+            select.value = values.includes(current) ? current : 'all';
+        }
+
+        // County and area choices come from whatever outages are active right now.
+        function populateAreaFilters() {
+            const counties = [...new Set(allEventsForMap.map(e => NesEvent.area(e).county).filter(Boolean))].sort();
+            fillSelect(document.getElementById('filterCounty'), 'All counties', counties);
+            populateServiceAreas();
+        }
+
+        function populateServiceAreas() {
+            const county = document.getElementById('filterCounty').value;
+            const areas = [...new Set(allEventsForMap
+                .filter(e => county === 'all' || NesEvent.area(e).county === county)
+                .map(e => NesEvent.area(e).service).filter(Boolean))].sort();
+            fillSelect(document.getElementById('filterArea'), 'All areas', areas);
+        }
+
+        function onCountyChange() {
+            populateServiceAreas();
+            sortAndFilter();
+        }
+
+        // Filters shared by every view: minimum affected, county, service area.
+        function applyGlobalFilters(events) {
             const minAffected = parseInt(document.getElementById('filterAffected').value) || 0;
-            if (minAffected > 0) {
-                events = events.filter(e => e.numPeople >= minAffected);
-            }
+            const county = document.getElementById('filterCounty').value;
+            const service = document.getElementById('filterArea').value;
+            return events.filter(e => {
+                if (e.numPeople < minAffected) return false;
+                const a = NesEvent.area(e);
+                if (county !== 'all' && a.county !== county) return false;
+                if (service !== 'all' && a.service !== service) return false;
+                return true;
+            });
+        }
+
+        function sortAndFilter() {
+            const eventsEl = document.getElementById('events');
+            // Min affected, county and area filters apply to all views
+            let events = applyGlobalFilters(allEventsForMap);
 
             // Store events after min-affected filter for summary stats
             const eventsAfterMinFilter = [...events];
@@ -1669,6 +1735,10 @@
             } else if (sortBy === 'updated') {
                 // Most recently updated first (largest lastUpdatedTime)
                 events.sort((a, b) => b.lastUpdatedTime - a.lastUpdatedTime);
+            } else if (sortBy === 'etr') {
+                // Soonest estimated restoration first; events without an estimate last
+                const etrOf = e => NesEvent.etr(e)?.time ?? Infinity;
+                events.sort((a, b) => etrOf(a) - etrOf(b));
             }
 
             // Store events for grid view
@@ -1716,6 +1786,7 @@
 
                 // Store all events for map (before any filtering)
                 allEventsForMap = [...events];
+                populateAreaFilters();
                 sortAndFilter();
 
                 // Calculate totals and crew metrics, store for chart
@@ -1850,6 +1921,9 @@
             const title = card.dataset.title;
             const numPeople = card.dataset.numpeople;
             const cause = card.dataset.cause;
+            const areaText = card.dataset.area;
+            const district = card.dataset.district;
+            const etrHtml = etrFieldHtml({ etrTime: Number(card.dataset.etr), startTime: Number(card.dataset.start) }, v => `<span><strong>Est. restore:</strong> ${v}</span>`);
 
             if (!lat || !lng) return;
 
@@ -1859,6 +1933,9 @@
             document.getElementById('locationModalInfo').innerHTML = `
                 <span><strong>Status:</strong> ${esc(status)}</span>
                 <span><strong>Affected:</strong> ${esc(numPeople)} people</span>
+                ${etrHtml}
+                ${areaText ? `<span><strong>Area:</strong> ${esc(areaText)}</span>` : ''}
+                ${district ? `<span><strong>District:</strong> ${esc(district)}</span>` : ''}
                 ${cause ? `<span><strong>Cause:</strong> ${esc(cause)}</span>` : ''}
                 <span><strong>Coords:</strong> ${lat.toFixed(4)}, ${lng.toFixed(4)}</span>
                 <span id="locationAddress"><strong>Location:</strong> <em>Looking up...</em></span>
@@ -2086,12 +2163,8 @@
             markers.forEach(m => map.removeLayer(m));
             markers = [];
 
-            // Get min affected filter
-            const minAffected = parseInt(document.getElementById('filterAffected').value) || 0;
-
-            // Filter events for map based on toggle state
-            // Map uses allEventsForMap (ignores status dropdown) but respects min affected
-            let eventsToShow = allEventsForMap.filter(e => e.numPeople >= minAffected);
+            // Map uses allEventsForMap (ignores status dropdown) but respects min affected, county and area
+            let eventsToShow = applyGlobalFilters(allEventsForMap);
 
             // Apply the "show waiting" filter - default is assigned only
             if (!showWaitingOnMap) {
@@ -2116,7 +2189,9 @@
                         .bindPopup(`
                             <div class="popup-title">${esc(event.title || 'Outage')}</div>
                             <div class="popup-field"><strong>ID:</strong> ${event.id}</div>
+                            ${NesEvent.areaLabel(event) ? `<div class="popup-field"><strong>Area:</strong> ${esc(NesEvent.areaLabel(event))}</div>` : ''}
                             <div class="popup-field"><strong>Affected:</strong> ${event.numPeople} people</div>
+                            ${etrFieldHtml(event, v => `<div class="popup-field"><strong>Est. restore:</strong> ${v}</div>`)}
                             ${event.cause ? `<div class="popup-field"><strong>Cause:</strong> ${esc(event.cause)}</div>` : ''}
                             <div class="popup-field"><strong>Started:</strong> ${formatDate(event.startTime)}</div>
                             <div class="popup-field"><strong>Duration:</strong> ${formatDuration(event.startTime)}</div>
@@ -2271,11 +2346,96 @@
             renderChart();
         }
 
+        // Snapshot bar chart: customers out per service area or county, split by crew status.
+        function renderAreaChart(canvas, chartContainer) {
+            const byCounty = chartMetric === 'byCounty';
+            const keyOf = e => {
+                const a = NesEvent.area(e);
+                return (byCounty ? a.county : a.service) || 'Unknown';
+            };
+            const groups = {};
+            allEventsForMap.forEach(e => {
+                const g = groups[keyOf(e)] ||= { active: 0, waiting: 0 };
+                if (e.status === 'Unassigned') g.waiting += e.numPeople || 0;
+                else g.active += e.numPeople || 0;
+            });
+            const rows = Object.entries(groups)
+                .sort((a, b) => (b[1].active + b[1].waiting) - (a[1].active + a[1].waiting))
+                .slice(0, 15);
+
+            document.getElementById('chartTitle').textContent = byCounty
+                ? 'Customers Out by County (right now)'
+                : 'Customers Out by Service Area (right now)';
+
+            const emptyMsg = chartContainer.querySelector('.chart-empty-msg');
+            if (rows.length === 0) {
+                if (!emptyMsg) {
+                    const msg = document.createElement('p');
+                    msg.className = 'chart-empty-msg';
+                    msg.style.cssText = 'text-align: center; color: var(--text-secondary); padding: 40px; margin: 0;';
+                    msg.textContent = 'No active outages right now.';
+                    chartContainer.appendChild(msg);
+                }
+                canvas.style.display = 'none';
+                return;
+            }
+            if (emptyMsg) emptyMsg.remove();
+            canvas.style.display = 'block';
+
+            const css = getComputedStyle(document.body);
+            const token = name => css.getPropertyValue(name).trim();
+            const textColor = token('--text-primary');
+            const gridColor = token('--border-color');
+
+            affectedCustomersChart = new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: rows.map(r => r[0]),
+                    datasets: [
+                        { label: 'Crew working', data: rows.map(r => r[1].active), backgroundColor: token('--status-active') },
+                        { label: 'Waiting for crew', data: rows.map(r => r[1].waiting), backgroundColor: token('--status-waiting') }
+                    ]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    plugins: {
+                        legend: { labels: { color: textColor } },
+                        tooltip: {
+                            backgroundColor: token('--bg-secondary'),
+                            titleColor: textColor,
+                            bodyColor: textColor,
+                            borderColor: token('--border-strong'),
+                            borderWidth: 1,
+                            padding: 12,
+                            callbacks: {
+                                label: ctx => `${ctx.dataset.label}: ${ctx.parsed.x.toLocaleString()} customers`
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { stacked: true, beginAtZero: true, ticks: { color: textColor, callback: v => v.toLocaleString() }, grid: { color: gridColor } },
+                        y: { stacked: true, ticks: { color: textColor }, grid: { display: false } }
+                    }
+                }
+            });
+        }
+
         // Render the chart
         function renderChart() {
             const chartContainer = document.getElementById('chartContainer');
             const canvas = document.getElementById('affectedCustomersChart');
             if (!canvas || !chartContainer) return;
+
+            if (chartMetric === 'byArea' || chartMetric === 'byCounty') {
+                if (affectedCustomersChart) {
+                    affectedCustomersChart.destroy();
+                    affectedCustomersChart = null;
+                }
+                renderAreaChart(canvas, chartContainer);
+                return;
+            }
 
             const chartData = getChartData();
 
@@ -2398,7 +2558,7 @@
         }
 
         // Version check
-        const APP_VERSION = '1.14.0';
+        const APP_VERSION = '1.15.0';
         const SEEN_VERSION_KEY = 'nes-outage-seen-version';
 
         function parseChangelog(markdown, version) {
@@ -2423,7 +2583,7 @@
             }
 
             if (captured.length === 0) {
-                return '<p>Check the changelog for details on what\'s new!</p>';
+                return '<p>Check the <a href="https://github.com/NeckBeardPrince/nes-outage-status-checker/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a> for details on what\'s new!</p>';
             }
 
             return convertMarkdownToHtml(captured.join('\n'));
