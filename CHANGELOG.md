@@ -2,6 +2,31 @@
 
 All notable changes to the NES Outage Status Checker will be documented in this file.
 
+## [1.15.0] - 2026-12-16
+
+### Added
+
+#### Web App - Restoration Estimates
+- **Estimated restore time** - Outage cards, map popups, and monitored outages now show the estimated restoration time from NES with a countdown, like "3:45 PM (in 2h 10m)"
+- **Overdue flag** - When the NES estimate passes and the power is still out, the time turns coral and reads "passed 25m ago"
+- **Estimate change alerts** - With notifications on, the monitor page tells you when NES moves a monitored outage's estimate by 15 minutes or more
+- **Sort by soonest restoration** - New "Soonest Restoration" sort on the dashboard
+
+#### Web App - Areas
+- **Neighborhood labels** - Outages show their NES service area and county (for example "Madison, Davidson Co.") and, in Davidson County, their council district
+- **County and area filters** - Narrow the dashboard, map, and stats to one county or service area from the "Filters & sort" menu
+- **Hardest-hit areas chart** - The chart view can now show customers out by service area or county right now, split by crew working and waiting for crew
+
+#### Infrastructure
+- **Athena schema** - The archive table in `lambda/README.md` now includes `etrTime`, `identifier`, and area tags, plus an example query that measures how accurate the NES estimates were
+
+### Changed
+
+#### Web App - Updates
+- **Clickable changelog link** - When the "What's new" pop-up has no notes for a version, the word "changelog" now links to the full changelog on GitHub
+
+---
+
 ## [1.14.0] - 2026-11-23
 
 ### Changed

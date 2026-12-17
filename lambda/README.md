@@ -170,8 +170,14 @@ CREATE EXTERNAL TABLE nes_outages (
     title: string,
     startTime: bigint,
     lastUpdatedTime: bigint,
+    etrTime: bigint,
+    identifier: string,
     latitude: double,
-    longitude: double
+    longitude: double,
+    additionalProperties: array<struct<
+      property: string,
+      value: string
+    >>
   >>
 )
 ROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'
@@ -188,7 +194,30 @@ FROM nes_outages
 CROSS JOIN UNNEST(events) AS t(event)
 ORDER BY event.numPeople DESC
 LIMIT 20;
+
+-- Example: How far off were NES's restoration estimates?
+-- Compares each event's last etrTime to the last snapshot it appeared in.
+WITH seen AS (
+  SELECT
+    event.id,
+    max(from_iso8601_timestamp(timestamp)) AS last_seen,
+    max_by(event.etrTime, from_iso8601_timestamp(timestamp)) AS final_etr
+  FROM nes_outages
+  CROSS JOIN UNNEST(events) AS t(event)
+  WHERE event.etrTime IS NOT NULL
+  GROUP BY event.id
+)
+SELECT
+  id,
+  final_etr,
+  last_seen,
+  date_diff('minute', from_unixtime(final_etr / 1000), last_seen) AS minutes_late
+FROM seen
+ORDER BY minutes_late DESC
+LIMIT 20;
 ```
+
+`additionalProperties[].value` is usually a JSON array in the raw data (for example `["Davidson"]`), but `premise_hash` is a plain string. Check how your SerDe surfaces it before grouping by county or service area; `json_extract_scalar(value, '$[0]')` handles the array form. Older snapshots without these fields return NULL.
 
 ## Cost Estimate
 

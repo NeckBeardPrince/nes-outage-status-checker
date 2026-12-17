@@ -528,6 +528,18 @@ select:focus {
 
 .duration { color: var(--accent); }
 
+/* NES area tag and estimated restoration (nes-event.js) */
+.event-area {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    margin-top: 2px;
+}
+.etr-upcoming { color: var(--text-primary); }
+.etr-overdue {
+    color: var(--status-waiting);
+    font-weight: 700;
+}
+
 .card-map-btn,
 .map-ctrl-btn,
 .monitor-action-btn {
