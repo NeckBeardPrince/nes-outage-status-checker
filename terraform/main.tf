@@ -43,7 +43,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "archive" {
 
   rule {
     id     = "expire-old-data"
-    status = "Enabled"
+    status = "Disabled"
 
     filter {}
 
